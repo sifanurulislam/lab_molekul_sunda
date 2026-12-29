@@ -1,0 +1,144 @@
+(()=>{
+'use strict';
+const canvas=document.getElementById('scene');
+const el=id=>document.getElementById(id);
+const viewArea=el('viewArea'),video=el('cameraFeed'),backdrop=el('cameraBackdrop');
+let mode='model',cameraStream=null,cameraRequest=0,arAnchor=[.5,.55],cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};
+let state={h:8,o:3,reacted:false},yaw=-.15,pitch=.15,zoom=1,objects=[],drag=false,prev=null,xrSession=null;
+const H=[.84,.92,.95],O=[.89,.29,.24],B=[.43,.62,.63],F=[.13,.24,.24];
+function atom(x,y,z,r,c){objects.push({x,y,z,r,c});}
+function connect(p,q){for(let i=1;i<9;i++){const t=i/9;atom(p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t,p[2]+(q[2]-p[2])*t,.087,B)}}
+function molecule(type,x,y,z){const a=(dx,dy,dz,r,c)=>atom(x+dx,y+dy,z+dz,r,c);if(type==='h'){connect([x-.15,y,z],[x+.15,y,z]);a(-.15,0,0,.154,H);a(.15,0,0,.154,H)}else if(type==='o'){connect([x-.19,y,z],[x+.19,y,z]);a(-.19,0,0,.215,O);a(.19,0,0,.215,O)}else{const p=[x,y+.06,z],q=[x-.24,y-.13,z],r=[x+.24,y-.13,z];connect(p,q);connect(p,r);a(0,.06,0,.225,O);a(-.24,-.13,0,.147,H);a(.24,-.13,0,.147,H)}}
+function build(){objects=[];let arr=[];if(state.reacted){for(let i=0;i<state.r.prod;i++)arr.push('w');for(let i=0;i<state.r.h;i++)arr.push('h');for(let i=0;i<state.r.o;i++)arr.push('o')}else{for(let i=0;i<state.h;i++)arr.push('h');for(let i=0;i<state.o;i++)arr.push('o')}
+const cols=arr.length>10?6:arr.length>5?5:Math.max(arr.length,1),rows=Math.ceil(arr.length/cols),spacing=.94;arr.forEach((t,i)=>{const row=Math.floor(i/cols),n=Math.min(cols,arr.length-row*cols),col=i%cols;const x=(col-(n-1)/2)*spacing,y=((rows-1)/2-row)*.95;molecule(t,x,y,0)});}
+function id(){return [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]}
+function mul(a,b){const r=Array(16).fill(0);for(let c=0;c<4;c++)for(let row=0;row<4;row++)for(let k=0;k<4;k++)r[c*4+row]+=a[k*4+row]*b[c*4+k];return r}
+function tr(x,y,z){let m=id();m[12]=x;m[13]=y;m[14]=z;return m}
+function stretch(x,y,z){let m=id();m[0]=x;m[5]=y;m[10]=z;return m}
+function sc(s){let m=id();m[0]=m[5]=m[10]=s;return m}
+function ry(t){let m=id(),c=Math.cos(t),s=Math.sin(t);m[0]=c;m[2]=-s;m[8]=s;m[10]=c;return m}
+function rx(t){let m=id(),c=Math.cos(t),s=Math.sin(t);m[5]=c;m[6]=s;m[9]=-s;m[10]=c;return m}
+function persp(f,a,n,fair){const t=1/Math.tan(f/2);return[t/a,0,0,0,0,t,0,0,0,0,(fair+n)/(n-fair),-1,0,0,2*fair*n/(n-fair),0]}
+function sphere(){const v=[];const point=(lat,lon)=>[Math.sin(lat)*Math.cos(lon),Math.cos(lat),Math.sin(lat)*Math.sin(lon)];for(let i=0;i<18;i++)for(let j=0;j<24;j++){let a=point(i*Math.PI/18,j*2*Math.PI/24),b=point((i+1)*Math.PI/18,j*2*Math.PI/24),c=point((i+1)*Math.PI/18,(j+1)*2*Math.PI/24),d=point(i*Math.PI/18,(j+1)*2*Math.PI/24);v.push(...a,...b,...c,...a,...c,...d)}return new Float32Array(v)}
+let gl=canvas.getContext('webgl',{alpha:true,antialias:true,xrCompatible:true}),prog,buf,count,uMVP,uNormal,uColor,pos,ctx;
+function shader(kind,src){let x=gl.createShader(kind);gl.shaderSource(x,src);gl.compileShader(x);if(!gl.getShaderParameter(x,gl.COMPILE_STATUS))throw new Error(gl.getShaderInfoLog(x));return x}
+if(gl){try{prog=gl.createProgram();gl.attachShader(prog,shader(gl.VERTEX_SHADER,'attribute vec3 a; uniform mat4 mvp; uniform mat4 normalM; varying vec3 v; void main(){gl_Position=mvp*vec4(a,1.0);v=normalize((normalM*vec4(a,0.0)).xyz);}'));gl.attachShader(prog,shader(gl.FRAGMENT_SHADER,'precision mediump float; uniform vec3 color; varying vec3 v; void main(){vec3 n=normalize(v);float d=max(dot(n,normalize(vec3(-0.5,0.9,0.8))),0.0);float spec=pow(max(dot(n,normalize(vec3(-0.2,0.5,1.0))),0.0),22.0);gl_FragColor=vec4(color*(0.31+0.76*d)+0.3*spec,1.0);}'));gl.linkProgram(prog);if(!gl.getProgramParameter(prog,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(prog));buf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buf);const verts=sphere();count=verts.length/3;gl.bufferData(gl.ARRAY_BUFFER,verts,gl.STATIC_DRAW);pos=gl.getAttribLocation(prog,'a');uMVP=gl.getUniformLocation(prog,'mvp');uNormal=gl.getUniformLocation(prog,'normalM');uColor=gl.getUniformLocation(prog,'color');gl.enable(gl.DEPTH_TEST)}catch(e){console.warn(e);gl=null}}
+if(!gl){let replacement=canvas;if(canvas.getContext('2d')===null){replacement=document.createElement('canvas');replacement.id=canvas.id;replacement.setAttribute('aria-label',canvas.getAttribute('aria-label'));canvas.replaceWith(replacement)}ctx=replacement.getContext('2d');}
+let activeCanvas=ctx?ctx.canvas:canvas;activeCanvas.tabIndex=0;
+// Flat-shaded geometry makes a real navigable 3D room, separate from molecule instances.
+let roomProg,roomBuf,roomCount=0,rPos,rNormal,rMVP,rColor;
+const room=[];
+function box(x,y,z,w,h,d,c){room.push({x,y,z,w,h,d,c})}
+function initRoom(){
+ const wall=[.61,.74,.68],dark=[.14,.28,.23],trim=[.26,.52,.42],top=[.70,.79,.72],body=[.26,.43,.36];
+ box(0,-.06,-1,14,.12,17,[.48,.59,.52]);box(0,2.65,-7.15,14,5.4,.2,wall);
+ box(-7,2.65,-1,.2,5.4,12.4,[.51,.67,.61]);box(7,2.65,-1,.2,5.4,12.4,[.51,.67,.61]);
+ box(0,5.4,-1,14,.15,12.5,[.78,.85,.80]);box(0,.2,-7,14,.35,.12,dark);
+ for(let i=-6;i<=6;i+=2)box(i,.006,-1,.018,.02,12,[.33,.46,.39]);
+ for(let i=-6;i<=4;i+=2)box(0,.006,i,14,.02,.018,[.33,.46,.39]);
+ // Panoramic green laboratory feature wall, alcoves, and illuminated shelves.
+ box(0,3.25,-6.99,5.7,2.25,.13,dark);box(0,3.25,-6.90,5.42,1.98,.07,[.10,.29,.23]);
+ for(let i=-1;i<=1;i++){box(i*1.62,4,-6.84,1.35,.05,.06,[.64,.88,.49]);box(i*1.62,2.69,-6.84,1.35,.045,.06,[.42,.68,.44]);}
+ for(const x of [-4.9,4.9]){box(x,2.5,-6.8,2.7,3.5,.45,body);box(x,1.1,-6.52,2.4,.12,.45,top);box(x,2.25,-6.52,2.4,.12,.45,top);box(x,3.4,-6.52,2.4,.12,.45,top);for(let i=0;i<3;i++){box(x-.75+i*.7,1.43,-6.48,.33,.53,.33,[.42+i*.12,.63,.55]);box(x-.75+i*.7,2.57,-6.48,.28,.42,.29,[.67,.77,.60]);}}
+ // Central experiment table and side work benches.
+ box(0,.88,0,4.2,.19,2.1,top);box(0,.98,0,4.02,.035,1.92,[.15,.38,.30]);
+ for(const x of [-1.8,1.8])for(const z of [-.8,.8])box(x,.43,z,.19,.86,.18,dark);
+ box(0,.4,0,3.5,.1,.3,trim);
+ for(const x of [-4.7,4.7]){box(x,.95,-2.2,2.9,.18,2.4,top);box(x,.45,-2.2,2.65,.9,2.15,body);box(x,1.25,-3.02,1.05,.57,.25,[.12,.24,.23]);box(x,1.26,-2.87,.78,.35,.035,[.3,.65,.51]);box(x+.82,1.15,-1.9,.39,.35,.39,[.76,.90,.64]);}
+ for(const x of [-4,0,4])box(x,5.29,-1,2.65,.06,.44,[.91,1,.88]);
+ if(!gl)return;
+ const verts=[];const faces=[
+ [[1,0,0],[[.5,-.5,-.5],[.5,.5,-.5],[.5,.5,.5],[.5,-.5,.5]]],
+ [[-1,0,0],[[-.5,-.5,.5],[-.5,.5,.5],[-.5,.5,-.5],[-.5,-.5,-.5]]],
+ [[0,1,0],[[-.5,.5,-.5],[-.5,.5,.5],[.5,.5,.5],[.5,.5,-.5]]],
+ [[0,-1,0],[[-.5,-.5,.5],[-.5,-.5,-.5],[.5,-.5,-.5],[.5,-.5,.5]]],
+ [[0,0,1],[[-.5,-.5,.5],[.5,-.5,.5],[.5,.5,.5],[-.5,.5,.5]]],
+ [[0,0,-1],[[.5,-.5,-.5],[-.5,-.5,-.5],[-.5,.5,-.5],[.5,.5,-.5]]]];
+ for(const [n,vs] of faces)for(const i of [0,1,2,0,2,3])verts.push(...vs[i],...n);
+ try{roomProg=gl.createProgram();gl.attachShader(roomProg,shader(gl.VERTEX_SHADER,'attribute vec3 a;attribute vec3 norm;uniform mat4 mvp;varying float light;void main(){gl_Position=mvp*vec4(a,1.0);light=.58+.42*max(dot(norm,normalize(vec3(-.25,.8,.65))),0.0);}'));gl.attachShader(roomProg,shader(gl.FRAGMENT_SHADER,'precision mediump float;uniform vec3 color;varying float light;void main(){gl_FragColor=vec4(color*light,1.0);}'));gl.linkProgram(roomProg);if(!gl.getProgramParameter(roomProg,gl.LINK_STATUS))throw new Error('room shader');roomBuf=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,roomBuf);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(verts),gl.STATIC_DRAW);roomCount=verts.length/6;rPos=gl.getAttribLocation(roomProg,'a');rNormal=gl.getAttribLocation(roomProg,'norm');rMVP=gl.getUniformLocation(roomProg,'mvp');rColor=gl.getUniformLocation(roomProg,'color')}catch(e){roomProg=null;console.warn(e)}
+}
+function renderRoom(vp){if(!roomProg)return;gl.useProgram(roomProg);gl.bindBuffer(gl.ARRAY_BUFFER,roomBuf);gl.enableVertexAttribArray(rPos);gl.enableVertexAttribArray(rNormal);gl.vertexAttribPointer(rPos,3,gl.FLOAT,false,24,0);gl.vertexAttribPointer(rNormal,3,gl.FLOAT,false,24,12);for(const q of room){const m=mul(tr(q.x,q.y,q.z),stretch(q.w,q.h,q.d));gl.uniformMatrix4fv(rMVP,false,new Float32Array(mul(vp,m)));gl.uniform3fv(rColor,new Float32Array(q.c));gl.drawArrays(gl.TRIANGLES,0,roomCount)}gl.disableVertexAttribArray(rNormal);gl.disableVertexAttribArray(rPos)}
+initRoom();
+if(gl&&!roomProg){gl=null;const old=activeCanvas;const replacement=document.createElement('canvas');replacement.id=old.id;replacement.tabIndex=0;replacement.setAttribute('aria-label',old.getAttribute('aria-label'));old.replaceWith(replacement);ctx=replacement.getContext('2d');activeCanvas=replacement}
+function renderGL(viewProj,world){gl.useProgram(prog);gl.bindBuffer(gl.ARRAY_BUFFER,buf);gl.enableVertexAttribArray(pos);gl.vertexAttribPointer(pos,3,gl.FLOAT,false,0,0);for(const q of objects){let worldModel=mul(world,mul(tr(q.x,q.y,q.z),sc(q.r)));gl.uniformMatrix4fv(uMVP,false,new Float32Array(mul(viewProj,worldModel)));gl.uniformMatrix4fv(uNormal,false,new Float32Array(worldModel));gl.uniform3fv(uColor,new Float32Array(q.c));gl.drawArrays(gl.TRIANGLES,0,count)}}
+function drawFallback(w,h){ctx.clearRect(0,0,w,h);const c=Math.cos(yaw),s=Math.sin(yaw),cp=Math.cos(pitch),sp=Math.sin(pitch),m=Math.min(w/7.1,h/4.5)*zoom;let out=objects.map(o=>{let x=o.x*c+o.z*s,z=-o.x*s+o.z*c,y=o.y*cp-z*sp;return {...o,x,y,z:o.y*sp+z*cp}}).sort((a,b)=>a.z-b.z);for(const q of out){let k=7/(7-q.z),x=w*(mode==='ar'?arAnchor[0]:.5)+q.x*m*k,y=h*(mode==='ar'?arAnchor[1]:.5)-q.y*m*k,r=q.r*m*k;const grad=ctx.createRadialGradient(x-r*.3,y-r*.35,1,x,y,r);const col=q.c.map(v=>Math.round(v*255));grad.addColorStop(0,'white');grad.addColorStop(.26,'rgb('+col.join(',')+')');grad.addColorStop(1,'rgb('+col.map(v=>Math.round(v*.4)).join(',')+')');ctx.fillStyle=grad;ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI);ctx.fill()}}
+// CPU perspective renderer: the same room geometry remains navigable without WebGL.
+function drawRoomCPU(w,h){
+ ctx.clearRect(0,0,w,h);ctx.fillStyle='#1b3731';ctx.fillRect(0,0,w,h);
+ const focal=h/(2*Math.tan((Math.PI/3)/Math.max(.8,zoom)/2)),cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw),cp=Math.cos(cam.pitch),sp=Math.sin(cam.pitch),near=.12;
+ function view(x,y,z){x-=cam.x;y-=cam.y;z-=cam.z;const a=cy*x-sy*z,b=sy*x+cy*z;return [a,cp*y+sp*b,-(-sp*y+cp*b)]}
+ function screen(v){return [w/2+v[0]*focal/v[2],h/2-v[1]*focal/v[2]]}
+ function clip(poly){const out=[];for(let i=0;i<poly.length;i++){const a=poly[i],b=poly[(i+1)%poly.length],ia=a[2]>=near,ib=b[2]>=near;if(ia)out.push(a);if(ia!==ib){const t=(near-a[2])/(b[2]-a[2]);out.push([a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,near])}}return out}
+ const corners=[[-1,-1,-1],[1,-1,-1],[1,1,-1],[-1,1,-1],[-1,-1,1],[1,-1,1],[1,1,1],[-1,1,1]];
+ const faces=[[[0,3,2,1],[0,0,-1],.68],[[4,5,6,7],[0,0,1],.90],[[0,4,7,3],[-1,0,0],.76],[[1,2,6,5],[1,0,0],.71],[[0,1,5,4],[0,-1,0],.55],[[3,7,6,2],[0,1,0],1.03]];
+ let shell=[],floorLines=[],items=[];
+ for(let i=0;i<room.length;i++){
+ const q=room[i],v=corners.map(([x,y,z])=>view(q.x+x*q.w/2,q.y+y*q.h/2,q.z+z*q.d/2));
+ for(const [inds,n,lum] of faces){const nx=q.x+n[0]*q.w/2,ny=q.y+n[1]*q.h/2,nz=q.z+n[2]*q.d/2;if((cam.x-nx)*n[0]+(cam.y-ny)*n[1]+(cam.z-nz)*n[2]<=0)continue;
+ const poly=clip(inds.map(j=>v[j]));if(poly.length<3)continue;const d=poly.reduce((a,p)=>a+p[2],0)/poly.length,col=q.c.map(x=>Math.round(Math.min(1,x*lum)*255));const obj={d,poly:poly.map(screen),fill:'rgb('+col.join(',')+')'};if(i<=4)shell.push(obj);else if(i<=18)floorLines.push(obj);else items.push(obj)}
+ }
+ const c=Math.cos(yaw),s=Math.sin(yaw),p=Math.cos(pitch),t=Math.sin(pitch);
+ for(const o of objects){const x=o.x*c+o.z*s,z=-o.x*s+o.z*c,y=o.y*p-z*t,Z=o.y*t+z*p;const v=view(x*.57,1.91+y*.57,Z*.57);if(v[2]<near)continue;const [sx,sy]=screen(v),r=o.r*.57*focal/v[2];if(r<.3)continue;items.push({d:v[2],sx,sy,r,atom:o})}
+ function paint(x){if(x.poly){ctx.beginPath();x.poly.forEach(([a,b],i)=>i?ctx.lineTo(a,b):ctx.moveTo(a,b));ctx.closePath();ctx.fillStyle=x.fill;ctx.fill();return}const {sx,sy,r,atom}=x;const col=atom.c.map(v=>Math.round(v*255));const grad=ctx.createRadialGradient(sx-r*.3,sy-r*.35,Math.max(.01,r*.02),sx,sy,r);grad.addColorStop(0,'#fff');grad.addColorStop(.28,'rgb('+col.join(',')+')');grad.addColorStop(1,'rgb('+col.map(v=>Math.round(v*.44)).join(',')+')');ctx.fillStyle=grad;ctx.beginPath();ctx.arc(sx,sy,r,0,Math.PI*2);ctx.fill()}
+ shell.sort((a,b)=>b.d-a.d).forEach(paint);floorLines.sort((a,b)=>b.d-a.d).forEach(paint);items.sort((a,b)=>b.d-a.d).forEach(paint);
+}
+function redraw(){if(xrSession)return;let rect=activeCanvas.getBoundingClientRect();if(rect.width<2||rect.height<2)return;const d=Math.min(2,devicePixelRatio||1),w=Math.floor(rect.width*d),h=Math.floor(rect.height*d);if(activeCanvas.width!==w||activeCanvas.height!==h){activeCanvas.width=w;activeCanvas.height=h}if(gl){gl.bindFramebuffer(gl.FRAMEBUFFER,null);gl.viewport(0,0,w,h);gl.clearColor(0,0,0,0);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);if(mode==='vr'){
+ const camera=mul(rx(-cam.pitch),mul(ry(-cam.yaw),tr(-cam.x,-cam.y,-cam.z)));
+ const vp=mul(persp((Math.PI/3)/Math.max(.8,zoom),w/h,.08,50),camera);
+ renderRoom(vp);renderGL(vp,mul(tr(0,1.91,0),mul(sc(.57),mul(rx(pitch),ry(yaw)))));
+ }else{
+ const dist=Math.max(5.8,7.2/(w/h))/zoom;
+ const ax=mode==='ar'?(arAnchor[0]-.5)*2*dist*Math.tan(Math.PI/6)*w/h:0,ay=mode==='ar'?(0.5-arAnchor[1])*2*dist*Math.tan(Math.PI/6):0;
+ const v=mul(persp(Math.PI/3,w/h,.1,50),tr(ax,ay,-dist));renderGL(v,mul(rx(pitch),ry(yaw)));
+ }}else if(ctx){if(mode==='vr')drawRoomCPU(w,h);else drawFallback(w,h)}}
+function resultText(){el('modeResult').textContent=state.reacted?'H₂O: '+state.r.prod+' · Sisa H₂: '+state.r.h+' · Sisa O₂: '+state.r.o:'H₂: '+state.h+' · O₂: '+state.o}
+function setState(s){state=s;build();resultText();redraw()}
+let start=null,moved=false;
+activeCanvas.addEventListener('pointerdown',e=>{drag=true;prev=[e.clientX,e.clientY];start=prev;moved=false;activeCanvas.focus({preventScroll:true});activeCanvas.setPointerCapture(e.pointerId)});
+activeCanvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-prev[0],dy=e.clientY-prev[1];if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)moved=true;if(mode==='vr'){cam.yaw-=dx*.0045;cam.pitch=Math.max(-.65,Math.min(.65,cam.pitch-dy*.0045));}else if(moved){yaw+=dx*.009;pitch=Math.max(-1.2,Math.min(1.2,pitch+dy*.009));}prev=[e.clientX,e.clientY];redraw()});
+activeCanvas.addEventListener('pointerup',e=>{if(drag&&!moved&&mode==='ar'){const r=activeCanvas.getBoundingClientRect();arAnchor=[Math.max(.2,Math.min(.8,(e.clientX-r.left)/r.width)),Math.max(.25,Math.min(.75,(e.clientY-r.top)/r.height))];redraw()}drag=false});
+activeCanvas.addEventListener('pointercancel',()=>drag=false);
+function move(fwd,side){if(mode!=='vr')return;const v=.34,dx=(-Math.sin(cam.yaw)*fwd+Math.cos(cam.yaw)*side)*v,dz=(-Math.cos(cam.yaw)*fwd-Math.sin(cam.yaw)*side)*v;let nx=Math.max(-5.9,Math.min(5.9,cam.x+dx)),nz=Math.max(-5.25,Math.min(5.1,cam.z+dz));if(Math.abs(nx)<2.4&&Math.abs(nz)<1.3){if(Math.abs(cam.x)>=2.4)nx=cam.x;else if(Math.abs(cam.z)>=1.3)nz=cam.z;else return;}cam.x=nx;cam.z=nz;redraw()}
+function look(angle){cam.yaw+=angle;redraw()}
+document.addEventListener('keydown',e=>{if(mode!=='vr'||el('lab').hidden||e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))return;const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','e'].includes(k)){e.preventDefault();if(k==='w'||k==='arrowup')move(1,0);if(k==='s'||k==='arrowdown')move(-1,0);if(k==='a')move(0,-1);if(k==='d')move(0,1);if(k==='arrowleft'||k==='q')look(.12);if(k==='arrowright'||k==='e')look(-.12)}});
+for(const [id,f,s] of [['walkForward',1,0],['walkBack',-1,0],['walkLeft',0,-1],['walkRight',0,1]])el(id).onclick=()=>{move(f,s);activeCanvas.focus({preventScroll:true})};
+el('zoomIn').onclick=()=>{zoom=Math.min(1.55,zoom+.15);redraw()};el('zoomOut').onclick=()=>{zoom=Math.max(.55,zoom-.15);redraw()};
+el('resetView').onclick=()=>{yaw=-.15;pitch=.15;zoom=1;arAnchor=[.5,.55];cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};redraw()};
+new ResizeObserver(redraw).observe(activeCanvas);
+function stopCamera(){cameraRequest++;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}video.srcObject=null;video.hidden=true;backdrop.hidden=mode!=='ar';el('startCamera').hidden=false;el('startCamera').disabled=false;el('stopCamera').hidden=true;el('cameraState').textContent='Pratinjau AR tanpa kamera.';}
+async function startCamera(){
+ if(mode!=='ar'||cameraStream)return;
+ const id=++cameraRequest;el('startCamera').disabled=true;el('cameraState').textContent='Meminta izin kamera…';
+ if(!navigator.mediaDevices?.getUserMedia){el('cameraState').textContent='Browser tidak menyediakan akses kamera. Pratinjau tetap tersedia.';el('startCamera').disabled=false;return}
+ try{
+  const stream=await navigator.mediaDevices.getUserMedia({video:{width:{ideal:1280},height:{ideal:720},facingMode:'user'},audio:false});
+  if(id!==cameraRequest||mode!=='ar'){stream.getTracks().forEach(t=>t.stop());return}
+  cameraStream=stream;video.srcObject=stream;await video.play();if(id!==cameraRequest||mode!=='ar')return;
+  video.hidden=false;backdrop.hidden=true;el('startCamera').hidden=true;el('stopCamera').hidden=false;el('cameraState').textContent='Kamera aktif · tap/klik untuk menempatkan model. Video tidak dikirim ke server.';
+  stream.getVideoTracks().forEach(t=>t.addEventListener('ended',()=>{if(cameraStream===stream){stopCamera();el('cameraState').textContent='Kamera terputus. Pratinjau tetap tersedia.'}}));
+ }catch(e){
+  if(id!==cameraRequest)return;stopCamera();el('cameraState').textContent=e.name==='NotAllowedError'?'Izin kamera ditolak. Izinkan kamera pada ikon di bilah alamat, lalu coba lagi.':e.name==='NotFoundError'?'Kamera tidak ditemukan. Pratinjau tetap tersedia.':'Kamera tidak dapat digunakan. Periksa izin atau aplikasi lain yang memakai kamera.';
+ }finally{if(id===cameraRequest)el('startCamera').disabled=false}
+}
+const status=document.getElementById('xrStatus');
+function switchMode(next,askCamera=false){
+ if(xrSession)return;
+ if(mode==='ar'&&next!=='ar')stopCamera();mode=next;viewArea.classList.toggle('mode-vr',mode==='vr');viewArea.classList.toggle('mode-ar',mode==='ar');
+ for(const [id,m] of [['normal','model'],['vr','vr'],['ar','ar']]){el(id).classList.toggle('active',mode===m);el(id).setAttribute('aria-pressed',String(mode===m))}
+ el('modeOverlay').hidden=mode==='model';el('walkControls').hidden=mode!=='vr';el('cameraActions').hidden=mode!=='ar';backdrop.hidden=mode!=='ar'||!!cameraStream;
+ el('viewReact').hidden=mode==='model';el('toggleFull').hidden=mode==='model';
+ if(mode==='vr'){el('modeBadge').textContent='LAB VIRTUAL · VR LAPTOP';el('modeGuide').textContent='WASD / tombol arah untuk berjalan · seret layar untuk melihat sekeliling';status.textContent='VR Laptop aktif. Berjalan dengan WASD atau tombol arah di layar, seret untuk melihat, gunakan panel pereaksi untuk simulasi. Tanpa headset.';activeCanvas.focus({preventScroll:true})}
+ else if(mode==='ar'){el('modeBadge').textContent='AR WEBCAM · PENEMPATAN MANUAL';el('modeGuide').textContent='Klik untuk menempatkan molekul · seret untuk memutar · +/− untuk ukuran';status.textContent='AR Webcam menumpangkan model pada kamera atau pratinjau meja. Posisi diatur dengan klik, bukan pelacakan permukaan fisik. Kamera hanya aktif setelah izin diberikan.';if(askCamera&&!cameraStream)startCamera()}
+ else{status.textContent='Model 3D aktif. Pilih VR Laptop atau AR Webcam untuk pengalaman lain.'}
+ zoom=1;yaw=-.15;pitch=.15;arAnchor=[.5,.55];cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};resultText();redraw();requestAnimationFrame(redraw);
+}
+el('normal').onclick=()=>switchMode('model');el('vr').onclick=()=>switchMode('vr');el('ar').onclick=()=>switchMode('ar',true);
+el('startCamera').onclick=startCamera;el('stopCamera').onclick=stopCamera;
+el('viewReact').onclick=()=>{window.xrReact?.();activeCanvas.focus({preventScroll:true})};
+el('toggleFull').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(viewArea.requestFullscreen)await viewArea.requestFullscreen();else status.textContent='Layar penuh tidak didukung browser ini.'}catch{status.textContent='Layar penuh gagal dibuka; gunakan mode jendela.'}};
+document.addEventListener('fullscreenchange',()=>{el('toggleFull').textContent=document.fullscreenElement?'Keluar layar penuh':'Layar penuh';redraw()});
+window.addEventListener('pagehide',stopCamera);
+window.Lab3D={setState,redraw,leave:()=>{if(mode==='ar')switchMode('model');if(document.fullscreenElement===viewArea)document.exitFullscreen().catch(()=>{})}};
+async function openXR(mode){if(xrSession)return;if(!gl||!navigator.xr){status.textContent='Perangkat/browser ini belum mendukung WebXR. Gunakan mode 3D interaktif pada layar.';return}try{if(!await navigator.xr.isSessionSupported(mode)){status.textContent='Mode '+(mode==='immersive-ar'?'AR':'VR')+' belum didukung perangkat ini. Simulasi 3D tetap tersedia.';return}switchMode('model');const session=await navigator.xr.requestSession(mode,{optionalFeatures:['local-floor','dom-overlay'],domOverlay:{root:document.body}});xrSession=session;await gl.makeXRCompatible();const layer=new XRWebGLLayer(session,gl);session.updateRenderState({baseLayer:layer});let ref;let floor=false;try{if(mode==='immersive-vr'){ref=await session.requestReferenceSpace('local-floor');floor=true}else ref=await session.requestReferenceSpace('local')}catch{ref=await session.requestReferenceSpace('local')};status.textContent='XR aktif. Gunakan tombol select/ketuk untuk menjalankan atau mengulang reaksi. Keluar melalui kontrol perangkat.';session.addEventListener('select',()=>window.xrReact?.());session.addEventListener('end',()=>{xrSession=null;status.textContent='Sesi XR selesai. Mode 3D kembali aktif.';redraw()});function frame(t,f){if(!xrSession)return;session.requestAnimationFrame(frame);const pose=f.getViewerPose(ref);if(!pose)return;gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(.015,.06,.06,mode==='immersive-ar'?0:1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const world=mul(tr(0,floor?1.4:0,-1.85),sc(.34));for(const view of pose.views){const vp=layer.getViewport(view);gl.viewport(vp.x,vp.y,vp.width,vp.height);renderGL(mul(Array.from(view.projectionMatrix),Array.from(view.transform.inverse.matrix)),world)}}session.requestAnimationFrame(frame)}catch(e){if(xrSession){try{await xrSession.end()}catch{}xrSession=null;}status.textContent='Sesi XR tidak dapat dibuka. Periksa izin kamera/browser/perangkat, atau gunakan mode 3D.';redraw()}}
+el('nativeVR').onclick=()=>openXR('immersive-vr');el('nativeAR').onclick=()=>openXR('immersive-ar');build();resultText();redraw();
+})();
