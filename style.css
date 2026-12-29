@@ -33,3 +33,42 @@
 #viewArea:fullscreen .mode-overlay{max-width:55%}
 @media(max-width:810px){#viewArea.mode-vr,#viewArea.mode-ar{height:435px}.mode-overlay{max-width:58%}.mode-switch button{font-size:13px}.native-controls{font-size:12px}}
 @media(max-width:420px){#viewArea.mode-vr,#viewArea.mode-ar{height:410px}.mode-overlay{top:60px;right:8px;max-width:70%}.mode-overlay #modeGuide{font-size:11px}.mode-overlay #modeResult{font-size:11px}.mode-switch{gap:5px;padding:8px}.mode-switch button{font-size:12px}}
+
+/* Mobile 3DoF and side-by-side headset experience */
+.vr-actions{padding:12px 14px;background:#163a32;border-top:1px solid #36584d;color:#e9f6eb}
+.vr-action-row{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:8px}
+.vr-actions button{border:1px solid #658d75;background:#253f37;color:#eaf5e9;padding:9px 6px;font-size:13px;min-height:42px}
+.vr-actions button[aria-pressed=true]{background:#ddf3ab;border-color:#ddf3ab;color:#153b2c}
+.vr-actions p{margin:9px 0 0;line-height:1.5;font-size:13px;color:#cde4d4}
+.stereo-overlay{position:absolute;inset:0;z-index:3;pointer-events:none}
+.stereo-divider{position:absolute;left:50%;top:0;bottom:0;transform:translateX(-50%);width:3px;background:#0a1816}
+.eye-label{position:absolute;top:10px;transform:translateX(-50%);font-size:10px;font-weight:800;padding:5px 8px;background:#102a24c0;color:#d8eadb;border-radius:4px;letter-spacing:.08em}
+.left-eye{left:25%}.right-eye{left:75%}
+.stereo-cross{position:absolute;top:50%;transform:translate(-50%,-50%);width:10px;height:10px;border:1.5px solid #f4ffe6;border-radius:50%;box-shadow:0 0 0 1px #082518}
+#viewArea.mode-stereo .mode-overlay{top:35px;right:10px;max-width:48%}
+#viewArea.mode-stereo .mode-overlay #modeGuide{font-size:11px}
+#viewArea.mode-stereo .scene-label{top:35px}
+#viewArea.mode-stereo:not(:fullscreen){height:390px}
+#viewArea.mode-stereo:fullscreen{height:100dvh!important;width:100vw!important}
+#viewArea.mode-stereo:fullscreen .mode-overlay{top:8px}
+#viewArea.mode-stereo:fullscreen .scene-label{top:35px}
+#cameraFeed:not(.is-mirrored){transform:none}
+@media(max-width:600px){
+ .mode-switch button{font-size:12px}
+ .vr-action-row{grid-template-columns:1fr 1fr 1fr;gap:5px}
+ .vr-actions button{font-size:12px;min-height:44px}
+ .vr-actions p{font-size:12px}
+ #viewArea.mode-stereo:not(:fullscreen){height:300px}
+ #viewArea.mode-stereo .mode-overlay{top:58px;max-width:62%}
+ #viewArea.mode-stereo .scene-label{top:32px;font-size:10px}
+ #viewArea.mode-stereo .xr-controls{bottom:9px;right:8px;gap:4px}
+ #viewArea.mode-stereo .xr-controls button{font-size:11px;padding:6px 7px}
+}
+@media(max-width:900px) and (orientation:landscape){
+ #viewArea.mode-stereo:not(:fullscreen){height:min(74dvh,430px)}
+ #viewArea.mode-stereo .mode-overlay{max-width:40%;top:27px}
+}
+.eye-result{position:absolute;top:34px;transform:translateX(-50%);white-space:nowrap;max-width:45%;overflow:hidden;text-overflow:ellipsis;color:#e2f4d8;padding:6px 8px;background:#102a24d9;border-radius:7px;font-size:11px;font-weight:750;display:none}
+#viewArea.mode-stereo:fullscreen .eye-result{display:block}
+#viewArea.mode-stereo:fullscreen .mode-overlay,#viewArea.mode-stereo:fullscreen .scene-label,#viewArea.mode-stereo:fullscreen .canvas-controls,#viewArea.mode-stereo:fullscreen .walk-controls{display:none}
+#viewArea.mode-stereo:fullscreen .xr-controls{left:50%;right:auto;transform:translateX(-50%);white-space:nowrap}
