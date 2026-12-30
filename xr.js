@@ -3,6 +3,9 @@
 const canvas=document.getElementById('scene');
 const el=id=>document.getElementById(id);
 const viewArea=el('viewArea'),video=el('cameraFeed'),backdrop=el('cameraBackdrop');
+const screenWorld={x:0,y:3.3,z:-6.775,w:5.0,h:2.8125};
+const roomVideoURL='https://www.youtube-nocookie.com/embed/2qr2TCOqOuw?rel=0';
+let roomVideoOpen=false,roomVideoSaved=null;
 let stereo=false,gyroEnabled=false,gyroWaiting=false,gyroToken=0,gyroTimer=null,gyroBase=null,lastPose=null,gyroFrame=0;
 let mode='model',cameraStream=null,cameraRequest=0,arAnchor=[.5,.55],cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};
 let state={h:8,o:3,reacted:false},yaw=-.15,pitch=.15,zoom=1,objects=[],drag=false,prev=null,xrSession=null;
@@ -38,8 +41,12 @@ function initRoom(){
  for(let i=-6;i<=6;i+=2)box(i,.006,-1,.018,.02,12,[.33,.46,.39]);
  for(let i=-6;i<=4;i+=2)box(0,.006,i,14,.02,.018,[.33,.46,.39]);
  // Panoramic green laboratory feature wall, alcoves, and illuminated shelves.
- box(0,3.25,-6.99,5.7,2.25,.13,dark);box(0,3.25,-6.90,5.42,1.98,.07,[.10,.29,.23]);
- for(let i=-1;i<=1;i++){box(i*1.62,4,-6.84,1.35,.05,.06,[.64,.88,.49]);box(i*1.62,2.69,-6.84,1.35,.045,.06,[.42,.68,.44]);}
+ // A wall-mounted 16:9 monitor shared by the VR fallback and WebGL room.
+ box(0,3.3,-6.94,5.30,3.10,.22,[.07,.14,.13]);
+ box(0,3.3,-6.80,5.00,2.8125,.05,[.065,.135,.15]);
+ // A simplified play-control motif on the otherwise dark screen.
+ box(0,3.3,-6.745,.86,.54,.025,[.60,.84,.42]);
+ for(let i=0;i<6;i++)box(-.16+i*.055,3.3,-6.724,.06,.32-i*.043,.018,[.09,.24,.18]);
  for(const x of [-4.9,4.9]){box(x,2.5,-6.8,2.7,3.5,.45,body);box(x,1.1,-6.52,2.4,.12,.45,top);box(x,2.25,-6.52,2.4,.12,.45,top);box(x,3.4,-6.52,2.4,.12,.45,top);for(let i=0;i<3;i++){box(x-.75+i*.7,1.43,-6.48,.33,.53,.33,[.42+i*.12,.63,.55]);box(x-.75+i*.7,2.57,-6.48,.28,.42,.29,[.67,.77,.60]);}}
  // Central experiment table and side work benches.
  box(0,.88,0,4.2,.19,2.1,top);box(0,.98,0,4.02,.035,1.92,[.15,.38,.30]);
@@ -94,9 +101,66 @@ function renderVREye(w,h,xOffset,offset){
  const vp=mul(projection,camera);
  renderRoom(vp);renderGL(vp,mul(tr(0,1.91,0),mul(sc(.57),mul(rx(pitch),ry(yaw)))));
 }
+// Projection matches both room renderers. When playing, face the real 3D
+// monitor squarely and position the cross-origin web player exactly over it.
+function projectRoomPoint(x,y,z,w,h){
+ const cy=Math.cos(cam.yaw),sy=Math.sin(cam.yaw),cp=Math.cos(cam.pitch),sp=Math.sin(cam.pitch);
+ const a=cy*(x-cam.x)-sy*(z-cam.z),b=sy*(x-cam.x)+cy*(z-cam.z),v=cp*(y-cam.y)+sp*b,d=sp*(y-cam.y)-cp*b;
+ if(d<.12)return null;
+ const focal=h/(2*Math.tan((Math.PI/3)/Math.max(.8,zoom)/2));
+ return {x:w/2+a*focal/d,y:h/2-v*focal/d,d};
+}
+function frameVideo(w,h){
+ // Fit the monitor in the canvas; at portrait sizes keep its entire 16:9 surface visible.
+ const focal=h/(2*Math.tan(Math.PI/6)),scale=Math.min(w*.91/screenWorld.w,h*.78/screenWorld.h);
+ const d=Math.max(3.4,Math.min(11.8,focal/scale));
+ cam={x:screenWorld.x,y:screenWorld.y,z:screenWorld.z+d,yaw:0,pitch:0};
+ const want=scale*d;
+ zoom=Math.max(.8,Math.min(1.55,(Math.PI/3)/(2*Math.atan(h/(2*want)))));
+}
+function syncRoomVideo(w,h){
+ const hot=el('roomVideoHotspot'),panel=el('roomVideoPanel'),close=el('roomVideoClose');
+ if(mode!=='vr'||stereo||xrSession){hot.hidden=true;panel.hidden=true;close.hidden=true;return;}
+ const centre=projectRoomPoint(screenWorld.x,screenWorld.y,screenWorld.z,w,h);
+ if(roomVideoOpen){
+  hot.hidden=true;
+  const tl=projectRoomPoint(screenWorld.x-screenWorld.w/2,screenWorld.y+screenWorld.h/2,screenWorld.z,w,h);
+  const br=projectRoomPoint(screenWorld.x+screenWorld.w/2,screenWorld.y-screenWorld.h/2,screenWorld.z,w,h);
+  if(!tl||!br){panel.hidden=true;return;}
+  panel.style.left=tl.x+'px';panel.style.top=tl.y+'px';
+  panel.style.width=(br.x-tl.x)+'px';panel.style.height=(br.y-tl.y)+'px';panel.hidden=false;close.hidden=false;
+ }else{
+  panel.hidden=true;close.hidden=true;
+  hot.hidden=!centre||centre.x<55||centre.x>w-55||centre.y<25||centre.y>h-45||cam.z<screenWorld.z;
+  if(!hot.hidden){hot.style.left=centre.x+'px';hot.style.top=centre.y+'px';}
+ }
+}
+function closeRoomVideo(restore=true){
+ if(!roomVideoOpen)return;
+ roomVideoOpen=false;el('roomVideoFrame').src='about:blank';el('roomVideoPanel').hidden=true;el('roomVideoClose').hidden=true;
+ viewArea.classList.remove('video-watching');el('roomVideoButton').textContent='▶ Layar video pembelajaran';
+ if(restore&&roomVideoSaved){cam={...roomVideoSaved.cam};zoom=roomVideoSaved.zoom}
+ roomVideoSaved=null;
+ if(mode==='vr')status.textContent='VR Laptop/HP aktif. Jelajahi ruangan, pilih monitor video, atau gunakan giroskop/headset HP.';
+ redraw();
+}
+async function openRoomVideo(){
+ if(mode!=='vr'||xrSession)return;
+ if(roomVideoOpen){closeRoomVideo();return}
+ if(stereo){setStereo(false);if(document.fullscreenElement===viewArea)try{await document.exitFullscreen()}catch{}}
+ if(mode!=='vr')return;
+ if(gyroEnabled||gyroWaiting)stopGyro('Giroskop dinonaktifkan saat menonton. Aktifkan kembali setelah menutup video.');
+ roomVideoSaved={cam:{...cam},zoom};roomVideoOpen=true;
+ viewArea.classList.add('video-watching');el('roomVideoButton').textContent='Tutup video';
+ el('roomVideoFrame').src=roomVideoURL;
+ status.textContent='Layar video aktif. Putar materi melalui pemutar YouTube; tutup video untuk kembali ke eksplorasi 3D.';
+ redraw();requestAnimationFrame(redraw);
+ viewArea.scrollIntoView({block:'center',behavior:'smooth'});
+}
 function redraw(){
  if(xrSession)return;
  let rect=activeCanvas.getBoundingClientRect();if(rect.width<2||rect.height<2)return;
+ if(roomVideoOpen)frameVideo(rect.width,rect.height);
  const motion=stereo||gyroEnabled;
  const d=Math.min(motion?1.25:2,devicePixelRatio||1,motion?1100/rect.width:2000/rect.width);
  const w=Math.max(2,Math.floor(rect.width*d)),h=Math.max(2,Math.floor(rect.height*d));
@@ -116,20 +180,21 @@ function redraw(){
    else drawRoomCPU(w,h);
   }else drawFallback(w,h);
  }
+ syncRoomVideo(rect.width,rect.height);
 }
 function resultText(){const result=state.reacted?'H₂O: '+state.r.prod+' · Sisa H₂: '+state.r.h+' · Sisa O₂: '+state.r.o:'H₂: '+state.h+' · O₂: '+state.o;el('modeResult').textContent=result;el('stereoResultLeft').textContent=result;el('stereoResultRight').textContent=result;}
 function setState(s){state=s;build();resultText();redraw()}
 let start=null,moved=false;
-activeCanvas.addEventListener('pointerdown',e=>{drag=true;prev=[e.clientX,e.clientY];start=prev;moved=false;activeCanvas.focus({preventScroll:true});activeCanvas.setPointerCapture(e.pointerId)});
+activeCanvas.addEventListener('pointerdown',e=>{if(roomVideoOpen)return;drag=true;prev=[e.clientX,e.clientY];start=prev;moved=false;activeCanvas.focus({preventScroll:true});activeCanvas.setPointerCapture(e.pointerId)});
 activeCanvas.addEventListener('pointermove',e=>{if(!drag)return;const dx=e.clientX-prev[0],dy=e.clientY-prev[1];if(Math.hypot(e.clientX-start[0],e.clientY-start[1])>5)moved=true;if(mode==='vr'){const deltaYaw=-dx*.0045,deltaPitch=-dy*.0045;cam.yaw+=deltaYaw;cam.pitch=Math.max(-1.05,Math.min(1.05,cam.pitch+deltaPitch));if(gyroBase){gyroBase.camYaw+=deltaYaw;gyroBase.camPitch+=deltaPitch;}}else if(moved){yaw+=dx*.009;pitch=Math.max(-1.2,Math.min(1.2,pitch+dy*.009));}prev=[e.clientX,e.clientY];redraw()});
 activeCanvas.addEventListener('pointerup',e=>{if(drag&&!moved&&mode==='ar'){const r=activeCanvas.getBoundingClientRect();arAnchor=[Math.max(.2,Math.min(.8,(e.clientX-r.left)/r.width)),Math.max(.25,Math.min(.75,(e.clientY-r.top)/r.height))];redraw()}else if(drag&&!moved&&stereo&&mode==='vr'&&document.fullscreenElement===viewArea){window.xrReact?.()}drag=false});
 activeCanvas.addEventListener('pointercancel',()=>drag=false);
-function move(fwd,side){if(mode!=='vr')return;const v=.34,dx=(-Math.sin(cam.yaw)*fwd+Math.cos(cam.yaw)*side)*v,dz=(-Math.cos(cam.yaw)*fwd-Math.sin(cam.yaw)*side)*v;let nx=Math.max(-5.9,Math.min(5.9,cam.x+dx)),nz=Math.max(-5.25,Math.min(5.1,cam.z+dz));if(Math.abs(nx)<2.4&&Math.abs(nz)<1.3){if(Math.abs(cam.x)>=2.4)nx=cam.x;else if(Math.abs(cam.z)>=1.3)nz=cam.z;else return;}cam.x=nx;cam.z=nz;redraw()}
-function look(angle){cam.yaw+=angle;if(gyroBase)gyroBase.camYaw+=angle;redraw()}
-document.addEventListener('keydown',e=>{if(mode!=='vr'||el('lab').hidden||e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))return;const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','e'].includes(k)){e.preventDefault();if(k==='w'||k==='arrowup')move(1,0);if(k==='s'||k==='arrowdown')move(-1,0);if(k==='a')move(0,-1);if(k==='d')move(0,1);if(k==='arrowleft'||k==='q')look(.12);if(k==='arrowright'||k==='e')look(-.12)}});
+function move(fwd,side){if(mode!=='vr'||roomVideoOpen)return;const v=.34,dx=(-Math.sin(cam.yaw)*fwd+Math.cos(cam.yaw)*side)*v,dz=(-Math.cos(cam.yaw)*fwd-Math.sin(cam.yaw)*side)*v;let nx=Math.max(-5.9,Math.min(5.9,cam.x+dx)),nz=Math.max(-5.25,Math.min(5.1,cam.z+dz));if(Math.abs(nx)<2.4&&Math.abs(nz)<1.3){if(Math.abs(cam.x)>=2.4)nx=cam.x;else if(Math.abs(cam.z)>=1.3)nz=cam.z;else return;}cam.x=nx;cam.z=nz;redraw()}
+function look(angle){if(roomVideoOpen)return;cam.yaw+=angle;if(gyroBase)gyroBase.camYaw+=angle;redraw()}
+document.addEventListener('keydown',e=>{if(roomVideoOpen&&e.key==='Escape'){closeRoomVideo();return}if(roomVideoOpen||mode!=='vr'||el('lab').hidden||e.ctrlKey||e.metaKey||e.altKey||/INPUT|TEXTAREA|SELECT|BUTTON/.test(e.target.tagName))return;const k=e.key.toLowerCase();if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright','q','e'].includes(k)){e.preventDefault();if(k==='w'||k==='arrowup')move(1,0);if(k==='s'||k==='arrowdown')move(-1,0);if(k==='a')move(0,-1);if(k==='d')move(0,1);if(k==='arrowleft'||k==='q')look(.12);if(k==='arrowright'||k==='e')look(-.12)}});
 for(const [id,f,s] of [['walkForward',1,0],['walkBack',-1,0],['walkLeft',0,-1],['walkRight',0,1]])el(id).onclick=()=>{move(f,s);activeCanvas.focus({preventScroll:true})};
 el('zoomIn').onclick=()=>{zoom=Math.min(1.55,zoom+.15);redraw()};el('zoomOut').onclick=()=>{zoom=Math.max(.55,zoom-.15);redraw()};
-el('resetView').onclick=()=>{yaw=-.15;pitch=.15;zoom=1;arAnchor=[.5,.55];cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};if(gyroEnabled)calibrateGyro();redraw()};
+el('resetView').onclick=()=>{if(roomVideoOpen)closeRoomVideo(false);yaw=-.15;pitch=.15;zoom=1;arAnchor=[.5,.55];cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};if(gyroEnabled)calibrateGyro();redraw()};
 new ResizeObserver(redraw).observe(activeCanvas);
 function stopCamera(){cameraRequest++;if(cameraStream){cameraStream.getTracks().forEach(t=>t.stop());cameraStream=null}video.srcObject=null;video.hidden=true;backdrop.hidden=mode!=='ar';el('startCamera').hidden=false;el('startCamera').disabled=false;el('stopCamera').hidden=true;el('cameraState').textContent='Pratinjau AR tanpa kamera.';}
 async function startCamera(){
@@ -176,7 +241,7 @@ function calibrateGyro(){
  el('gyroState').textContent='Arah dikalibrasi. Gerakkan HP perlahan untuk melihat sekeliling.';redraw();
 }
 function handleDeviceOrientation(e){
- if(!gyroEnabled||mode!=='vr')return;
+ if(roomVideoOpen||!gyroEnabled||mode!=='vr')return;
  const p=sensorPose(e.alpha,e.beta,e.gamma);
  if(!p)return;
  lastPose=p;
@@ -190,7 +255,7 @@ function handleDeviceOrientation(e){
  if(!gyroFrame)gyroFrame=requestAnimationFrame(()=>{gyroFrame=0;redraw()});
 }
 async function toggleGyro(){
- if(mode!=='vr')return;
+ if(mode!=='vr')return;if(roomVideoOpen)closeRoomVideo();
  if(gyroEnabled||gyroWaiting){stopGyro();redraw();return;}
  if(!window.isSecureContext||!window.DeviceOrientationEvent){stopGyro('Sensor orientasi tidak tersedia pada browser ini. Gunakan kontrol sentuh.');return;}
  const token=++gyroToken;gyroWaiting=true;updateGyroButton();
@@ -208,6 +273,7 @@ async function toggleGyro(){
  }catch(e){if(token===gyroToken)stopGyro('Izin sensor tidak dapat diberikan. Gunakan kontrol sentuh.')}
 }
 function setStereo(active){
+ if(active&&roomVideoOpen)closeRoomVideo();
  stereo=active;viewArea.classList.toggle('mode-stereo',active);el('stereoOverlay').hidden=!active;
  el('headset').setAttribute('aria-pressed',String(active));el('headset').textContent=active?'Keluar headset':'Headset HP';el('exitStereo').hidden=!active;
  if(active){
@@ -234,11 +300,11 @@ el('gyro').onclick=toggleGyro;el('centerGyro').onclick=calibrateGyro;el('headset
 const status=document.getElementById('xrStatus');
 function switchMode(next,askCamera=false){
  if(xrSession)return;if(mode===next){if(mode==='ar'&&askCamera&&!cameraStream)startCamera();return;}
- if(mode==='ar'&&next!=='ar')stopCamera();if(mode==='vr'&&next!=='vr'){stopGyro();if(stereo)setStereo(false)}mode=next;viewArea.classList.toggle('mode-vr',mode==='vr');viewArea.classList.toggle('mode-ar',mode==='ar');
+ if(mode==='ar'&&next!=='ar')stopCamera();if(mode==='vr'&&next!=='vr'){if(roomVideoOpen)closeRoomVideo();stopGyro();if(stereo)setStereo(false)}mode=next;viewArea.classList.toggle('mode-vr',mode==='vr');viewArea.classList.toggle('mode-ar',mode==='ar');
  for(const [id,m] of [['normal','model'],['vr','vr'],['ar','ar']]){el(id).classList.toggle('active',mode===m);el(id).setAttribute('aria-pressed',String(mode===m))}
  el('modeOverlay').hidden=mode==='model';el('walkControls').hidden=mode!=='vr';el('cameraActions').hidden=mode!=='ar';el('vrActions').hidden=mode!=='vr';backdrop.hidden=mode!=='ar'||!!cameraStream;
  el('viewReact').hidden=mode==='model';el('toggleFull').hidden=mode==='model';
- if(mode==='vr'){el('modeBadge').textContent=stereo?'HEADSET HP · STEREO':'LAB VIRTUAL · VR LAPTOP/HP';el('modeGuide').textContent='WASD / tombol arah untuk berjalan · seret layar untuk melihat sekeliling';status.textContent='VR Laptop/HP aktif. Gunakan WASD atau tombol arah di layar, seret untuk melihat, atau aktifkan giroskop dan headset HP.';activeCanvas.focus({preventScroll:true})}
+ if(mode==='vr'){el('modeBadge').textContent=stereo?'HEADSET HP · STEREO':'LAB VIRTUAL · VR LAPTOP/HP';el('modeGuide').textContent='WASD / tombol arah untuk berjalan · seret layar · pilih monitor video';status.textContent='VR Laptop/HP aktif. Jelajahi ruangan, pilih monitor video atau aktifkan giroskop dan headset HP.';activeCanvas.focus({preventScroll:true})}
  else if(mode==='ar'){el('modeBadge').textContent='AR KAMERA · PENEMPATAN MANUAL';el('modeGuide').textContent='Klik untuk menempatkan molekul · seret untuk memutar · +/− untuk ukuran';status.textContent='AR Kamera menumpangkan model pada kamera atau pratinjau meja. Posisi diatur dengan klik, bukan pelacakan permukaan fisik. Kamera hanya aktif setelah izin diberikan.';if(askCamera&&!cameraStream)startCamera()}
  else{status.textContent='Model 3D aktif. Pilih VR Laptop/HP atau AR Kamera untuk pengalaman lain.'}
  zoom=1;yaw=-.15;pitch=.15;arAnchor=[.5,.55];cam={x:0,y:1.65,z:5.4,yaw:0,pitch:-.03};resultText();redraw();requestAnimationFrame(redraw);
@@ -248,7 +314,8 @@ el('startCamera').onclick=startCamera;el('stopCamera').onclick=stopCamera;
 el('viewReact').onclick=()=>{window.xrReact?.();activeCanvas.focus({preventScroll:true})};
 el('toggleFull').onclick=async()=>{try{if(document.fullscreenElement)await document.exitFullscreen();else if(viewArea.requestFullscreen)await viewArea.requestFullscreen();else status.textContent='Layar penuh tidak didukung browser ini.'}catch{status.textContent='Layar penuh gagal dibuka; gunakan mode jendela.'}};
 document.addEventListener('fullscreenchange',()=>{el('toggleFull').textContent=document.fullscreenElement?'Keluar layar penuh':'Layar penuh';redraw()});
-window.addEventListener('pagehide',()=>{stopCamera();stopGyro()});
+el('roomVideoButton').onclick=openRoomVideo;el('roomVideoHotspot').onclick=openRoomVideo;el('roomVideoClose').onclick=()=>closeRoomVideo();
+window.addEventListener('pagehide',()=>{if(roomVideoOpen)closeRoomVideo();stopCamera();stopGyro()});
 window.Lab3D={setState,redraw,leave:()=>{if(mode!=='model')switchMode('model');if(document.fullscreenElement===viewArea)document.exitFullscreen().catch(()=>{})}};
 async function openXR(mode){if(xrSession)return;if(!gl||!navigator.xr){status.textContent='Perangkat/browser ini belum mendukung WebXR. Gunakan mode 3D interaktif pada layar.';return}try{if(!await navigator.xr.isSessionSupported(mode)){status.textContent='Mode '+(mode==='immersive-ar'?'AR':'VR')+' belum didukung perangkat ini. Simulasi 3D tetap tersedia.';return}switchMode('model');const session=await navigator.xr.requestSession(mode,{optionalFeatures:['local-floor','dom-overlay'],domOverlay:{root:document.body}});xrSession=session;await gl.makeXRCompatible();const layer=new XRWebGLLayer(session,gl);session.updateRenderState({baseLayer:layer});let ref;let floor=false;try{if(mode==='immersive-vr'){ref=await session.requestReferenceSpace('local-floor');floor=true}else ref=await session.requestReferenceSpace('local')}catch{ref=await session.requestReferenceSpace('local')};status.textContent='XR aktif. Gunakan tombol select/ketuk untuk menjalankan atau mengulang reaksi. Keluar melalui kontrol perangkat.';session.addEventListener('select',()=>window.xrReact?.());session.addEventListener('end',()=>{xrSession=null;status.textContent='Sesi XR selesai. Mode 3D kembali aktif.';redraw()});function frame(t,f){if(!xrSession)return;session.requestAnimationFrame(frame);const pose=f.getViewerPose(ref);if(!pose)return;gl.bindFramebuffer(gl.FRAMEBUFFER,layer.framebuffer);gl.clearColor(.015,.06,.06,mode==='immersive-ar'?0:1);gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);const world=mul(tr(0,floor?1.4:0,-1.85),sc(.34));for(const view of pose.views){const vp=layer.getViewport(view);gl.viewport(vp.x,vp.y,vp.width,vp.height);renderGL(mul(Array.from(view.projectionMatrix),Array.from(view.transform.inverse.matrix)),world)}}session.requestAnimationFrame(frame)}catch(e){if(xrSession){try{await xrSession.end()}catch{}xrSession=null;}status.textContent='Sesi XR tidak dapat dibuka. Periksa izin kamera/browser/perangkat, atau gunakan mode 3D.';redraw()}}
 el('nativeVR').onclick=()=>openXR('immersive-vr');el('nativeAR').onclick=()=>openXR('immersive-ar');build();resultText();redraw();
